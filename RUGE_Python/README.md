@@ -131,9 +131,10 @@ remplace `--subject`, `--relation` et `--candidate` par :
 ```
 
 Le programme utilise les paires sujet-relation du test pour choisir les
-requêtes, mais n'utilise que les faits du train comme prémisses. Il termine par
-le nombre et la proportion de candidats top-K ayant un grounding positif ou
-négatif.
+requêtes et les objets test comme réponses de référence, mais n'utilise que les
+faits du train comme prémisses. Il affiche leur rang et termine par le taux
+Hits@K de l'échantillon ainsi que la couverture par les groundings positifs ou
+négatifs. Les réponses test servent à l'évaluation, jamais comme preuves.
 
 ## Prétraitement
 

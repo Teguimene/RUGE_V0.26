@@ -23,6 +23,7 @@ class QueryReport:
     relation_id: int
     simple_top: list[tuple[int, float]]
     ruled_top: list[tuple[int, float]]
+    test_answers: set[int]
     comparisons: dict[
         int, tuple[tuple[int, float], tuple[int, float]]
     ]
@@ -87,6 +88,7 @@ def _analyze_query(
     blocked_ids: set[int],
     top_k: int,
     candidate_id: int | None = None,
+    test_answers: set[int] | None = None,
 ) -> QueryReport:
     simple_scores = score_candidates(
         simple, relation_id, subject_id, predict_subject=False
@@ -97,6 +99,8 @@ def _analyze_query(
     simple_top = rank_candidates(simple_scores, blocked_ids, top_k)
     ruled_top = rank_candidates(ruled_scores, blocked_ids, top_k)
     candidate_ids = {entity_id for entity_id, _ in simple_top + ruled_top}
+    filtered_test_answers = (test_answers or set()) - blocked_ids
+    candidate_ids.update(filtered_test_answers)
     if candidate_id is not None:
         candidate_ids.add(candidate_id)
 
@@ -112,6 +116,7 @@ def _analyze_query(
         relation_id=relation_id,
         simple_top=simple_top,
         ruled_top=ruled_top,
+        test_answers=filtered_test_answers,
         comparisons=comparisons,
     )
 
@@ -125,7 +130,7 @@ def _print_report(
     print(
         f"\nQuery: {entities[report.subject_id]} "
         f"{relations[report.relation_id]} ? "
-        "(top-K union plus requested candidate if any; train facts filtered)"
+        "(top-K union, held-out answers and requested candidate; train facts filtered)"
     )
     for candidate_id in sorted(
         report.comparisons,
@@ -135,11 +140,16 @@ def _print_report(
         ),
     ):
         target = (report.subject_id, report.relation_id, candidate_id)
+        test_marker = (
+            " [held-out test answer]"
+            if candidate_id in report.test_answers
+            else ""
+        )
         (simple_rank, simple_score), (ruled_rank, ruled_score) = (
             report.comparisons[candidate_id]
         )
         print(
-            f"\n{_format_triple(target, entities, relations)}\n"
+            f"\n{_format_triple(target, entities, relations)}{test_marker}\n"
             f"  Simple: rank={simple_rank}, score={simple_score:.8f}\n"
             f"  With rules: rank={ruled_rank}, score={ruled_score:.8f}"
         )
@@ -173,6 +183,7 @@ def _print_report(
 def _print_coverage(
     reports: list[QueryReport],
     evidence: dict[tuple[int, int, int], list[GroundingEvidence]],
+    top_k: int,
 ) -> None:
     for label, top_field in (
         ("Simple", "simple_top"),
@@ -197,6 +208,57 @@ def _print_coverage(
         print(
             f"{label} top-K explanation coverage: {explained}/{total} "
             f"({coverage:.1%}); positive={positive}, negative={negative}"
+        )
+
+    answers = [
+        (report, entity_id)
+        for report in reports
+        for entity_id in report.test_answers
+    ]
+    grounded_answers = sum(
+        any(
+            item.rule.polarity == "positive"
+            for item in evidence[(report.subject_id, report.relation_id, entity_id)]
+        )
+        for report, entity_id in answers
+    )
+    contradictory_answers = sum(
+        any(
+            item.rule.polarity == "negative"
+            for item in evidence[(report.subject_id, report.relation_id, entity_id)]
+        )
+        for report, entity_id in answers
+    )
+    print(
+        f"Held-out test answers with positive grounding: "
+        f"{grounded_answers}/{len(answers)}; "
+        f"with negative grounding: {contradictory_answers}/{len(answers)}"
+    )
+    for label, model_index in (("Simple", 0), ("With rules", 1)):
+        hit_queries = sum(
+            any(
+                report.comparisons[entity_id][model_index][0] <= top_k
+                for entity_id in report.test_answers
+            )
+            for report in reports
+        )
+        supported_hit_queries = sum(
+            any(
+                report.comparisons[entity_id][model_index][0] <= top_k
+                and any(
+                    item.rule.polarity == "positive"
+                    for item in evidence[
+                        (report.subject_id, report.relation_id, entity_id)
+                    ]
+                )
+                for entity_id in report.test_answers
+            )
+            for report in reports
+        )
+        print(
+            f"{label} test-query Hits@{top_k}: {hit_queries}/{len(reports)}; "
+            f"hits with positive grounding: "
+            f"{supported_hit_queries}/{len(reports)}"
         )
 
 
@@ -283,7 +345,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.relation not in relation_ids:
             raise ValueError(f"Unknown relation: {args.relation}")
         query_pairs = [
-            (entity_ids[args.subject], relation_ids[args.relation], args.candidate)
+            (
+                entity_ids[args.subject],
+                relation_ids[args.relation],
+                args.candidate,
+                set(),
+            )
         ]
     else:
         test = load_triples(
@@ -291,11 +358,12 @@ def main(argv: list[str] | None = None) -> int:
             num_entities=simple.num_entities,
             num_relations=simple.num_relations,
         )
-        all_query_pairs = sorted(
-            {(head, relation) for head, relation, _ in test.tolist()}
-        )
+        test_answers_by_query: dict[tuple[int, int], set[int]] = defaultdict(set)
+        for head, relation, tail in test.tolist():
+            test_answers_by_query[(head, relation)].add(tail)
+        all_query_pairs = sorted(test_answers_by_query)
         query_pairs = [
-            (head, relation, None)
+            (head, relation, None, test_answers_by_query[(head, relation)])
             for head, relation in random.Random(args.seed).sample(
                 all_query_pairs, min(args.query_count, len(all_query_pairs))
             )
@@ -306,7 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     reports = []
-    for subject_id, relation_id, candidate_name in query_pairs:
+    for subject_id, relation_id, candidate_name, test_answers in query_pairs:
         if candidate_name is not None and candidate_name not in entity_ids:
             raise ValueError(f"Unknown candidate: {candidate_name}")
         blocked_ids = tails_by_query.get((subject_id, relation_id), set())
@@ -322,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                 blocked_ids,
                 args.top_k,
                 candidate_id,
+                test_answers,
             )
         )
     target_triples = {
@@ -344,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
     for report in reports:
         _print_report(report, evidence, entities, relations)
     if args.sample_test_queries is not None:
-        _print_coverage(reports, evidence)
+        _print_coverage(reports, evidence, args.top_k)
     return 0
 
 
