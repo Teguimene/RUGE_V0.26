@@ -1,4 +1,6 @@
 import argparse
+import random
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,6 +15,17 @@ from .predict import load_checkpoint, rank_candidate, rank_candidates, score_can
 class GroundingEvidence:
     source: str
     rule: GroundRule
+
+
+@dataclass
+class QueryReport:
+    subject_id: int
+    relation_id: int
+    simple_top: list[tuple[int, float]]
+    ruled_top: list[tuple[int, float]]
+    comparisons: dict[
+        int, tuple[tuple[int, float], tuple[int, float]]
+    ]
 
 
 def find_grounding_evidence(
@@ -66,124 +79,65 @@ def _validate_models(
         raise ValueError("Both checkpoints must use the same RotatE gamma")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Compare model predictions and their grounded rule evidence"
-    )
-    parser.add_argument("--simple-checkpoint", type=Path, required=True)
-    parser.add_argument("--rule-checkpoint", type=Path, required=True)
-    parser.add_argument("--entity-map", type=Path, required=True)
-    parser.add_argument("--relation-map", type=Path, required=True)
-    parser.add_argument("--train", type=Path, required=True)
-    parser.add_argument("--positive-groundings", type=Path, required=True)
-    parser.add_argument("--negative-groundings", type=Path)
-    parser.add_argument("--subject", required=True)
-    parser.add_argument("--relation", required=True)
-    parser.add_argument("--candidate", help="Also explain this candidate if not in top-K")
-    parser.add_argument("--top-k", type=int, default=10)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    return parser
-
-
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.top_k <= 0:
-        raise ValueError("--top-k must be positive")
-
-    device = (
-        torch.device("cuda")
-        if args.device == "auto" and torch.cuda.is_available()
-        else torch.device("cpu")
-        if args.device == "auto"
-        else torch.device(args.device)
-    )
-    if device.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA was requested but is not available")
-
-    simple = load_checkpoint(args.simple_checkpoint, device)
-    ruled = load_checkpoint(args.rule_checkpoint, device)
-    _validate_models(simple, ruled)
-
-    entity_ids = read_id_map(args.entity_map)
-    entities = {index: name for name, index in entity_ids.items()}
-    relation_ids = read_id_map(args.relation_map)
-    relations = {index: name for name, index in relation_ids.items()}
-    if len(entities) != simple.num_entities:
-        raise ValueError("Entity map size does not match the checkpoints")
-    if len(relations) != simple.num_relations:
-        raise ValueError("Relation map size does not match the checkpoints")
-    if args.subject not in entity_ids:
-        raise ValueError(f"Unknown subject: {args.subject}")
-    if args.relation not in relation_ids:
-        raise ValueError(f"Unknown relation: {args.relation}")
-    if args.candidate is not None and args.candidate not in entity_ids:
-        raise ValueError(f"Unknown candidate: {args.candidate}")
-
-    training = load_triples(
-        args.train,
-        num_entities=simple.num_entities,
-        num_relations=simple.num_relations,
-    )
-    known_triples = {tuple(row) for row in training.tolist()}
-    subject_id = entity_ids[args.subject]
-    relation_id = relation_ids[args.relation]
-    blocked_ids = {
-        tail
-        for head, relation, tail in known_triples
-        if head == subject_id and relation == relation_id
-    }
-
+def _analyze_query(
+    simple: RUGEEmbeddingModel,
+    ruled: RUGEEmbeddingModel,
+    subject_id: int,
+    relation_id: int,
+    blocked_ids: set[int],
+    top_k: int,
+    candidate_id: int | None = None,
+) -> QueryReport:
     simple_scores = score_candidates(
         simple, relation_id, subject_id, predict_subject=False
     )
     ruled_scores = score_candidates(
         ruled, relation_id, subject_id, predict_subject=False
     )
-    simple_top = rank_candidates(simple_scores, blocked_ids, args.top_k)
-    ruled_top = rank_candidates(ruled_scores, blocked_ids, args.top_k)
+    simple_top = rank_candidates(simple_scores, blocked_ids, top_k)
+    ruled_top = rank_candidates(ruled_scores, blocked_ids, top_k)
+    candidate_ids = {entity_id for entity_id, _ in simple_top + ruled_top}
+    if candidate_id is not None:
+        candidate_ids.add(candidate_id)
 
-    candidate_ids = {
-        entity_id for entity_id, _ in simple_top + ruled_top
-    }
-    if args.candidate is not None:
-        candidate_ids.add(entity_ids[args.candidate])
-    target_triples = {
-        (subject_id, relation_id, candidate_id) for candidate_id in candidate_ids
-    }
     comparisons = {
-        candidate_id: (
-            rank_candidate(simple_scores, candidate_id, blocked_ids),
-            rank_candidate(ruled_scores, candidate_id, blocked_ids),
+        entity_id: (
+            rank_candidate(simple_scores, entity_id, blocked_ids),
+            rank_candidate(ruled_scores, entity_id, blocked_ids),
         )
-        for candidate_id in candidate_ids
+        for entity_id in candidate_ids
     }
-
-    grounding_paths = [args.positive_groundings]
-    if args.negative_groundings is not None:
-        grounding_paths.append(args.negative_groundings)
-    evidence = find_grounding_evidence(
-        grounding_paths,
-        target_triples,
-        known_triples,
-        simple.num_entities,
-        simple.num_relations,
+    return QueryReport(
+        subject_id=subject_id,
+        relation_id=relation_id,
+        simple_top=simple_top,
+        ruled_top=ruled_top,
+        comparisons=comparisons,
     )
 
+
+def _print_report(
+    report: QueryReport,
+    evidence: dict[tuple[int, int, int], list[GroundingEvidence]],
+    entities: dict[int, str],
+    relations: dict[int, str],
+) -> None:
     print(
-        f"Query: {args.subject} {args.relation} ? "
-        f"(top-K union; train facts filtered)"
+        f"\nQuery: {entities[report.subject_id]} "
+        f"{relations[report.relation_id]} ? "
+        "(top-K union plus requested candidate if any; train facts filtered)"
     )
     for candidate_id in sorted(
-        candidate_ids,
+        report.comparisons,
         key=lambda entity_id: min(
-            comparisons[entity_id][0][0],
-            comparisons[entity_id][1][0],
+            report.comparisons[entity_id][0][0],
+            report.comparisons[entity_id][1][0],
         ),
     ):
-        target = (subject_id, relation_id, candidate_id)
-        (simple_rank, simple_score), (ruled_rank, ruled_score) = comparisons[
-            candidate_id
-        ]
+        target = (report.subject_id, report.relation_id, candidate_id)
+        (simple_rank, simple_score), (ruled_rank, ruled_score) = (
+            report.comparisons[candidate_id]
+        )
         print(
             f"\n{_format_triple(target, entities, relations)}\n"
             f"  Simple: rank={simple_rank}, score={simple_score:.8f}\n"
@@ -214,6 +168,183 @@ def main(argv: list[str] | None = None) -> int:
                 else f"THEN NOT {_format_triple(target, entities, relations)}"
             )
             print(f"    {conclusion}")
+
+
+def _print_coverage(
+    reports: list[QueryReport],
+    evidence: dict[tuple[int, int, int], list[GroundingEvidence]],
+) -> None:
+    for label, top_field in (
+        ("Simple", "simple_top"),
+        ("With rules", "ruled_top"),
+    ):
+        targets = [
+            (report.subject_id, report.relation_id, entity_id)
+            for report in reports
+            for entity_id, _ in getattr(report, top_field)
+        ]
+        explained = sum(bool(evidence[target]) for target in targets)
+        positive = sum(
+            any(item.rule.polarity == "positive" for item in evidence[target])
+            for target in targets
+        )
+        negative = sum(
+            any(item.rule.polarity == "negative" for item in evidence[target])
+            for target in targets
+        )
+        total = len(targets)
+        coverage = explained / total if total else 0.0
+        print(
+            f"{label} top-K explanation coverage: {explained}/{total} "
+            f"({coverage:.1%}); positive={positive}, negative={negative}"
+        )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Compare model predictions and their grounded rule evidence"
+    )
+    parser.add_argument("--simple-checkpoint", type=Path, required=True)
+    parser.add_argument("--rule-checkpoint", type=Path, required=True)
+    parser.add_argument("--entity-map", type=Path, required=True)
+    parser.add_argument("--relation-map", type=Path, required=True)
+    parser.add_argument("--train", type=Path, required=True)
+    parser.add_argument("--positive-groundings", type=Path, required=True)
+    parser.add_argument("--negative-groundings", type=Path)
+    query = parser.add_mutually_exclusive_group(required=True)
+    query.add_argument("--subject", help="Explain predictions for this subject")
+    query.add_argument(
+        "--sample-test-queries",
+        type=Path,
+        help="Sample subject-relation queries from this numeric test file",
+    )
+    parser.add_argument("--relation")
+    parser.add_argument("--candidate", help="Also explain this candidate if not in top-K")
+    parser.add_argument("--query-count", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=123)
+    parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.top_k <= 0:
+        raise ValueError("--top-k must be positive")
+    if args.query_count <= 0:
+        raise ValueError("--query-count must be positive")
+    if args.subject is not None and args.relation is None:
+        raise ValueError("--relation is required with --subject")
+    if args.sample_test_queries is not None and (
+        args.relation is not None or args.candidate is not None
+    ):
+        raise ValueError(
+            "--relation and --candidate cannot be used with --sample-test-queries"
+        )
+
+    device = (
+        torch.device("cuda")
+        if args.device == "auto" and torch.cuda.is_available()
+        else torch.device("cpu")
+        if args.device == "auto"
+        else torch.device(args.device)
+    )
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA was requested but is not available")
+
+    simple = load_checkpoint(args.simple_checkpoint, device)
+    ruled = load_checkpoint(args.rule_checkpoint, device)
+    _validate_models(simple, ruled)
+
+    entity_ids = read_id_map(args.entity_map)
+    entities = {index: name for name, index in entity_ids.items()}
+    relation_ids = read_id_map(args.relation_map)
+    relations = {index: name for name, index in relation_ids.items()}
+    if len(entities) != simple.num_entities:
+        raise ValueError("Entity map size does not match the checkpoints")
+    if len(relations) != simple.num_relations:
+        raise ValueError("Relation map size does not match the checkpoints")
+    if args.candidate is not None and args.candidate not in entity_ids:
+        raise ValueError(f"Unknown candidate: {args.candidate}")
+
+    training = load_triples(
+        args.train,
+        num_entities=simple.num_entities,
+        num_relations=simple.num_relations,
+    )
+    known_triples = {tuple(row) for row in training.tolist()}
+    tails_by_query: dict[tuple[int, int], set[int]] = defaultdict(set)
+    for head, relation, tail in known_triples:
+        tails_by_query[(head, relation)].add(tail)
+
+    if args.subject is not None:
+        if args.subject not in entity_ids:
+            raise ValueError(f"Unknown subject: {args.subject}")
+        if args.relation not in relation_ids:
+            raise ValueError(f"Unknown relation: {args.relation}")
+        query_pairs = [
+            (entity_ids[args.subject], relation_ids[args.relation], args.candidate)
+        ]
+    else:
+        test = load_triples(
+            args.sample_test_queries,
+            num_entities=simple.num_entities,
+            num_relations=simple.num_relations,
+        )
+        all_query_pairs = sorted(
+            {(head, relation) for head, relation, _ in test.tolist()}
+        )
+        query_pairs = [
+            (head, relation, None)
+            for head, relation in random.Random(args.seed).sample(
+                all_query_pairs, min(args.query_count, len(all_query_pairs))
+            )
+        ]
+        print(
+            f"Sampled {len(query_pairs)} subject-relation queries "
+            f"(seed={args.seed}) from {args.sample_test_queries}"
+        )
+
+    reports = []
+    for subject_id, relation_id, candidate_name in query_pairs:
+        if candidate_name is not None and candidate_name not in entity_ids:
+            raise ValueError(f"Unknown candidate: {candidate_name}")
+        blocked_ids = tails_by_query.get((subject_id, relation_id), set())
+        candidate_id = (
+            entity_ids[candidate_name] if candidate_name is not None else None
+        )
+        reports.append(
+            _analyze_query(
+                simple,
+                ruled,
+                subject_id,
+                relation_id,
+                blocked_ids,
+                args.top_k,
+                candidate_id,
+            )
+        )
+    target_triples = {
+        (report.subject_id, report.relation_id, candidate_id)
+        for report in reports
+        for candidate_id in report.comparisons
+    }
+
+    grounding_paths = [args.positive_groundings]
+    if args.negative_groundings is not None:
+        grounding_paths.append(args.negative_groundings)
+    evidence = find_grounding_evidence(
+        grounding_paths,
+        target_triples,
+        known_triples,
+        simple.num_entities,
+        simple.num_relations,
+    )
+
+    for report in reports:
+        _print_report(report, evidence, entities, relations)
+    if args.sample_test_queries is not None:
+        _print_coverage(reports, evidence)
     return 0
 
 

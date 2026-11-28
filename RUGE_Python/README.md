@@ -123,6 +123,18 @@ Les checkpoints doivent avoir le même type de modèle, les mêmes dimensions et
 le même gamma. Les scores ne sont pas des probabilités. Une absence de grounding
 correspondant est signalée comme telle; aucune justification n'est inventée.
 
+Pour mesurer la couverture sur un échantillon reproductible de requêtes du test,
+remplace `--subject`, `--relation` et `--candidate` par :
+
+```bash
+--sample-test-queries datasets/yago37/test.txt --query-count 20 --seed 123
+```
+
+Le programme utilise les paires sujet-relation du test pour choisir les
+requêtes, mais n'utilise que les faits du train comme prémisses. Il termine par
+le nombre et la proportion de candidats top-K ayant un grounding positif ou
+négatif.
+
 ## Prétraitement
 
 Les commandes Python `convert` et `ground` remplacent les deux utilitaires Java.
