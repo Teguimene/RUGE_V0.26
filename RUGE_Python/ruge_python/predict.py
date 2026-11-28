@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Iterable
 from pathlib import Path
 
 import torch
@@ -86,14 +87,18 @@ def score_candidates(
     fixed_entity_id: int,
     predict_subject: bool,
     batch_size: int = 4096,
+    progress_description: str | None = "Scoring candidates",
 ) -> torch.Tensor:
     scores = []
-    with torch.no_grad():
-        for start in tqdm(
-            range(0, model.num_entities, batch_size),
-            desc="Scoring candidates",
+    batches: Iterable[int] = range(0, model.num_entities, batch_size)
+    if progress_description is not None:
+        batches = tqdm(
+            batches,
+            desc=progress_description,
             unit="batch",
-        ):
+        )
+    with torch.no_grad():
+        for start in batches:
             candidate_ids = torch.arange(
                 start,
                 min(start + batch_size, model.num_entities),

@@ -130,11 +130,22 @@ remplace `--subject`, `--relation` et `--candidate` par :
 --sample-test-queries datasets/yago37/test.txt --query-count 20 --seed 123
 ```
 
+Pour traiter toutes les paires sujet-relation uniques du test sans imprimer le
+détail de chaque requête, utilise plutôt :
+
+```bash
+--sample-test-queries datasets/yago37/test.txt --all-test-queries --summary-only
+```
+
 Le programme utilise les paires sujet-relation du test pour choisir les
 requêtes et les objets test comme réponses de référence, mais n'utilise que les
-faits du train comme prémisses. Il affiche leur rang et termine par le taux
-Hits@K de l'échantillon ainsi que la couverture par les groundings positifs ou
-négatifs. Les réponses test servent à l'évaluation, jamais comme preuves.
+faits du train comme prémisses. En mode détaillé, il affiche les rangs et les
+preuves; en mode résumé, il donne la couverture par les groundings positifs et
+négatifs, ainsi que les résultats par relation. Le Hits@K affiché est un
+diagnostic avec filtrage des seuls faits du train; il ne remplace pas
+l'évaluation filtrée officielle du test. Le traitement complet peut être long;
+le mode résumé évite une sortie textuelle massive. Les réponses test servent à
+l'évaluation, jamais comme preuves.
 
 ## Prétraitement
 

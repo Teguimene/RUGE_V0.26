@@ -2,10 +2,33 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ruge_python.explain import find_grounding_evidence
+from ruge_python.explain import _select_test_queries, find_grounding_evidence
 
 
 class ExplanationTests(unittest.TestCase):
+    def test_selects_all_unique_test_queries_when_requested(self):
+        test_answers_by_query = {
+            (2, 1): {4, 5},
+            (0, 0): {3},
+            (2, 0): {1},
+        }
+
+        selected = _select_test_queries(
+            test_answers_by_query,
+            all_test_queries=True,
+            query_count=1,
+            seed=123,
+        )
+
+        self.assertEqual(
+            selected,
+            [
+                (0, 0, None, {3}),
+                (2, 0, None, {1}),
+                (2, 1, None, {4, 5}),
+            ],
+        )
+
     def test_matches_only_groundings_whose_premises_are_in_training(self):
         with tempfile.TemporaryDirectory() as directory:
             positive_path = Path(directory) / "positive.txt"

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import torch
+from tqdm.auto import tqdm
 
 from .data import GroundRule, iter_groundings, load_triples, read_id_map
 from .models import RUGEEmbeddingModel
@@ -26,6 +27,26 @@ class QueryReport:
     test_answers: set[int]
     comparisons: dict[
         int, tuple[tuple[int, float], tuple[int, float]]
+    ]
+
+
+def _select_test_queries(
+    test_answers_by_query: dict[tuple[int, int], set[int]],
+    all_test_queries: bool,
+    query_count: int,
+    seed: int,
+) -> list[tuple[int, int, None, set[int]]]:
+    all_query_pairs = sorted(test_answers_by_query)
+    selected_query_pairs = (
+        all_query_pairs
+        if all_test_queries
+        else random.Random(seed).sample(
+            all_query_pairs, min(query_count, len(all_query_pairs))
+        )
+    )
+    return [
+        (head, relation, None, test_answers_by_query[(head, relation)])
+        for head, relation in selected_query_pairs
     ]
 
 
@@ -91,10 +112,18 @@ def _analyze_query(
     test_answers: set[int] | None = None,
 ) -> QueryReport:
     simple_scores = score_candidates(
-        simple, relation_id, subject_id, predict_subject=False
+        simple,
+        relation_id,
+        subject_id,
+        predict_subject=False,
+        progress_description=None,
     )
     ruled_scores = score_candidates(
-        ruled, relation_id, subject_id, predict_subject=False
+        ruled,
+        relation_id,
+        subject_id,
+        predict_subject=False,
+        progress_description=None,
     )
     simple_top = rank_candidates(simple_scores, blocked_ids, top_k)
     ruled_top = rank_candidates(ruled_scores, blocked_ids, top_k)
@@ -184,6 +213,7 @@ def _print_coverage(
     reports: list[QueryReport],
     evidence: dict[tuple[int, int, int], list[GroundingEvidence]],
     top_k: int,
+    relations: dict[int, str],
 ) -> None:
     for label, top_field in (
         ("Simple", "simple_top"),
@@ -256,9 +286,48 @@ def _print_coverage(
             for report in reports
         )
         print(
-            f"{label} test-query Hits@{top_k}: {hit_queries}/{len(reports)}; "
+            f"{label} train-filtered test-query Hits@{top_k}: "
+            f"{hit_queries}/{len(reports)}; "
             f"hits with positive grounding: "
             f"{supported_hit_queries}/{len(reports)}"
+        )
+
+    print("Per-relation summary:")
+    relation_ids = sorted({report.relation_id for report in reports})
+    for relation_id in relation_ids:
+        relation_reports = [
+            report for report in reports if report.relation_id == relation_id
+        ]
+        test_answers = [
+            (report, entity_id)
+            for report in relation_reports
+            for entity_id in report.test_answers
+        ]
+        grounded_test_answers = sum(
+            any(
+                item.rule.polarity == "positive"
+                for item in evidence[
+                    (report.subject_id, report.relation_id, entity_id)
+                ]
+            )
+            for report, entity_id in test_answers
+        )
+        hit_counts = []
+        for model_index in (0, 1):
+            hit_counts.append(
+                sum(
+                    any(
+                        report.comparisons[entity_id][model_index][0] <= top_k
+                        for entity_id in report.test_answers
+                    )
+                    for report in relation_reports
+                )
+            )
+        print(
+            f"  {relations[relation_id]}: queries={len(relation_reports)}, "
+            f"test-answer grounding={grounded_test_answers}/"
+            f"{len(test_answers)}, "
+            f"Hits@{top_k} simple={hit_counts[0]}, rules={hit_counts[1]}"
         )
 
 
@@ -278,7 +347,17 @@ def build_parser() -> argparse.ArgumentParser:
     query.add_argument(
         "--sample-test-queries",
         type=Path,
-        help="Sample subject-relation queries from this numeric test file",
+        help="Use subject-relation queries from this numeric test file",
+    )
+    parser.add_argument(
+        "--all-test-queries",
+        action="store_true",
+        help="Process every unique subject-relation pair from the test file",
+    )
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Omit per-query output and print aggregate coverage only",
     )
     parser.add_argument("--relation")
     parser.add_argument("--candidate", help="Also explain this candidate if not in top-K")
@@ -303,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
         raise ValueError(
             "--relation and --candidate cannot be used with --sample-test-queries"
         )
+    if args.all_test_queries and args.sample_test_queries is None:
+        raise ValueError("--all-test-queries requires --sample-test-queries")
+    if args.summary_only and args.sample_test_queries is None:
+        raise ValueError("--summary-only requires --sample-test-queries")
 
     device = (
         torch.device("cuda")
@@ -361,20 +444,27 @@ def main(argv: list[str] | None = None) -> int:
         test_answers_by_query: dict[tuple[int, int], set[int]] = defaultdict(set)
         for head, relation, tail in test.tolist():
             test_answers_by_query[(head, relation)].add(tail)
-        all_query_pairs = sorted(test_answers_by_query)
-        query_pairs = [
-            (head, relation, None, test_answers_by_query[(head, relation)])
-            for head, relation in random.Random(args.seed).sample(
-                all_query_pairs, min(args.query_count, len(all_query_pairs))
-            )
-        ]
+        query_pairs = _select_test_queries(
+            test_answers_by_query,
+            args.all_test_queries,
+            args.query_count,
+            args.seed,
+        )
+        selection = (
+            "all" if args.all_test_queries else f"sampled, seed={args.seed}"
+        )
         print(
-            f"Sampled {len(query_pairs)} subject-relation queries "
-            f"(seed={args.seed}) from {args.sample_test_queries}"
+            f"Selected {len(query_pairs)} subject-relation queries "
+            f"({selection}) from {args.sample_test_queries}"
         )
 
     reports = []
-    for subject_id, relation_id, candidate_name, test_answers in query_pairs:
+    query_iterator = (
+        tqdm(query_pairs, desc="Analyzing queries", unit="query")
+        if args.sample_test_queries is not None
+        else query_pairs
+    )
+    for subject_id, relation_id, candidate_name, test_answers in query_iterator:
         if candidate_name is not None and candidate_name not in entity_ids:
             raise ValueError(f"Unknown candidate: {candidate_name}")
         blocked_ids = tails_by_query.get((subject_id, relation_id), set())
@@ -410,10 +500,11 @@ def main(argv: list[str] | None = None) -> int:
         simple.num_relations,
     )
 
-    for report in reports:
-        _print_report(report, evidence, entities, relations)
+    if not args.summary_only:
+        for report in reports:
+            _print_report(report, evidence, entities, relations)
     if args.sample_test_queries is not None:
-        _print_coverage(reports, evidence, args.top_k)
+        _print_coverage(reports, evidence, args.top_k, relations)
     return 0
 
 
