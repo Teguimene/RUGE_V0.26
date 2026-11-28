@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 import torch
 
@@ -55,15 +55,14 @@ def read_id_map(path: str | Path) -> dict[str, int]:
     return mapping
 
 
-def load_groundings(
+def iter_groundings(
     path: str | Path, num_entities: int, num_relations: int
-) -> list[GroundRule]:
-    """Load legacy positive groundings or explicitly signed groundings.
+) -> Iterator[GroundRule]:
+    """Iterate over legacy positive groundings or explicitly signed groundings.
 
     Signed rows place ``positive`` or ``negative`` after the unseen position.
     Legacy rows omit that marker and are interpreted as positive.
     """
-    rules = []
     with Path(path).open("r", encoding="utf-8") as source:
         for line_number, line in enumerate(source, start=1):
             fields = line.replace("(", " ").replace(")", " ").split()
@@ -97,5 +96,11 @@ def load_groundings(
                     raise ValueError(f"{path}:{line_number}: entity ID out of range")
                 if not 0 <= relation < num_relations:
                     raise ValueError(f"{path}:{line_number}: relation ID out of range")
-            rules.append(GroundRule(triples, unseen, confidence, polarity))
-    return rules
+            yield GroundRule(triples, unseen, confidence, polarity)
+
+
+def load_groundings(
+    path: str | Path, num_entities: int, num_relations: int
+) -> list[GroundRule]:
+    """Load all groundings into memory."""
+    return list(iter_groundings(path, num_entities, num_relations))

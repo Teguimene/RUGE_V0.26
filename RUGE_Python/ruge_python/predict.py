@@ -8,7 +8,7 @@ from .data import load_triples, read_id_map
 from .models import ComplEx, RUGEEmbeddingModel, RotatE
 
 
-def _load_checkpoint(path: Path, device: torch.device) -> RUGEEmbeddingModel:
+def load_checkpoint(path: Path, device: torch.device) -> RUGEEmbeddingModel:
     checkpoint = torch.load(path, map_location=device, weights_only=False)
     model_types = {"ComplEx": ComplEx, "RotatE": RotatE}
     model_type = checkpoint.get("model_type")
@@ -80,7 +80,7 @@ def rank_candidate(
     return rank, float(candidate_score.item())
 
 
-def _score_candidates(
+def score_candidates(
     model: RUGEEmbeddingModel,
     relation_id: int,
     fixed_entity_id: int,
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA was requested but is not available")
 
-    model = _load_checkpoint(args.checkpoint, device)
+    model = load_checkpoint(args.checkpoint, device)
     entity_ids = read_id_map(args.entity_map)
     entities_by_id = {index: name for name, index in entity_ids.items()}
     relation_ids = read_id_map(args.relation_map)
@@ -198,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             if relation == relation_id and tail == fixed_id
         }
 
-    scores = _score_candidates(
+    scores = score_candidates(
         model,
         relation_id,
         fixed_id,

@@ -97,6 +97,32 @@ et le score d'un candidat précis, même s'il n'est pas dans le top-K. Cela perm
 de comparer le même triplet avec deux checkpoints, par exemple avec et sans
 groundings de règles négatives.
 
+## Comparer et expliquer les prédictions
+
+La commande suivante compare les top-10 des checkpoints simple et avec règles.
+Pour chaque candidat, elle affiche les rangs et scores des deux modèles ainsi
+que les groundings positifs ou négatifs dont toutes les prémisses sont dans le
+train. `--candidate` ajoute un triplet précis même s'il est hors du top-10.
+
+```bash
+python -m ruge_python.explain \
+  --simple-checkpoint output/simple/ruge_python_best.pt \
+  --rule-checkpoint output/inverse_rule/ruge_python_best.pt \
+  --entity-map datasets/yago37/entityid.txt \
+  --relation-map datasets/yago37/relationid.txt \
+  --train datasets/yago37/train.txt \
+  --positive-groundings datasets/yago37/groundings.txt \
+  --negative-groundings datasets/yago37/inverse_exclusion_groundings.txt \
+  --subject "<CS_Sedan_Ardennes>" \
+  --relation "<playsFor>" \
+  --candidate "<Matthieu_Bochu>" \
+  --top-k 10
+```
+
+Les checkpoints doivent avoir le même type de modèle, les mêmes dimensions et
+le même gamma. Les scores ne sont pas des probabilités. Une absence de grounding
+correspondant est signalée comme telle; aucune justification n'est inventée.
+
 ## Prétraitement
 
 Les commandes Python `convert` et `ground` remplacent les deux utilitaires Java.
