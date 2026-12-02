@@ -6,6 +6,29 @@ from ruge_python.preprocess import convert_data_form, ground_all_rules
 
 
 class PreprocessingTests(unittest.TestCase):
+    def test_conversion_accepts_space_separated_raw_triples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw_paths = [root / name for name in ("train.raw", "valid.raw", "test.raw")]
+            for path in raw_paths:
+                path.write_text("Alice  knows Bob\n", encoding="utf-8")
+            outputs = [root / name for name in ("train.txt", "valid.txt", "test.txt")]
+
+            counts = convert_data_form(
+                root / "entityid.txt",
+                root / "relationid.txt",
+                *raw_paths,
+                *outputs,
+            )
+
+            self.assertEqual(counts, (2, 1))
+            self.assertTrue(
+                all(
+                    path.read_text(encoding="utf-8") == "0\t0\t1\n"
+                    for path in outputs
+                )
+            )
+
     def test_conversion_reuses_existing_java_id_maps(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

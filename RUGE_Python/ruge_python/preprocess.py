@@ -10,7 +10,12 @@ def _read_raw_triples(path: str | Path):
         for line_number, line in enumerate(source, start=1):
             fields = line.rstrip("\r\n").split("\t")
             if len(fields) != 3:
-                raise ValueError(f"{path}:{line_number}: expected 3 tab-separated fields")
+                fields = line.split()
+            if len(fields) != 3:
+                raise ValueError(
+                    f"{path}:{line_number}: expected 3 tab- or "
+                    "whitespace-separated fields"
+                )
             yield tuple(field.strip() for field in fields)
 
 
