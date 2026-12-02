@@ -43,6 +43,101 @@ python -m ruge_python --model rotate \
   -ge 1.0 -gr 0.5 -gamma 12 -# 1000 -skip 50 -eval 1000
 ```
 
+## Préparer l'expérience FB15K : RUGE simple et règles inverses
+
+Le dossier `datasets/fb15k` contient les triplets texte et les règles, mais pas
+encore les mappings numériques ni les groundings. Depuis la racine du dépôt,
+convertis les trois partitions puis instancie les règles positives sur le train :
+
+```bash
+python -m ruge_python.preprocess convert \
+  --entity-map datasets/fb15k/entityid.txt \
+  --relation-map datasets/fb15k/relationid.txt \
+  --raw-train datasets/fb15k/fb15k_triples.train \
+  --raw-valid datasets/fb15k/fb15k_triples.valid \
+  --raw-test datasets/fb15k/fb15k_triples.test \
+  --train-out datasets/fb15k/train.txt \
+  --valid-out datasets/fb15k/valid.txt \
+  --test-out datasets/fb15k/test.txt
+
+python -m ruge_python.preprocess ground \
+  --relation-map datasets/fb15k/relationid.txt \
+  --rules datasets/fb15k/fb15k_rule \
+  --train datasets/fb15k/train.txt \
+  --output datasets/fb15k/groundings.txt
+```
+
+Le jeu FB15K doit donner 14 951 entités, 1 345 relations, 483 142 triplets
+d'entraînement, 50 000 de validation et 59 071 de test. Vérifie les compteurs
+affichés et examine le rapport des exclusions avant de les utiliser :
+
+```bash
+python -m ruge_python.preprocess mine-inverse \
+  --relation-map datasets/fb15k/relationid.txt \
+  --train datasets/fb15k/train.txt \
+  --output datasets/fb15k/inverse_exclusion_report.tsv \
+  --min-support 20 --min-confidence 0.8
+```
+
+Si les relations retenues sont pertinentes pour cette expérience, génère les
+groundings négatifs. Les partitions de validation et de test sont fournies
+uniquement pour écarter des cibles négatives qui y sont déjà connues positives :
+le trainer refuse les groundings négatifs contradictoires. Elles ne servent pas
+de prémisses ni à calculer la confiance. Les autres triplets absents du train
+restent des négatifs hypothétiques, pas des faits faux vérifiés.
+
+```bash
+python -m ruge_python.preprocess ground-inverse \
+  --relation-map datasets/fb15k/relationid.txt \
+  --train datasets/fb15k/train.txt \
+  --known-positive datasets/fb15k/valid.txt datasets/fb15k/test.txt \
+  --output datasets/fb15k/inverse_exclusion_groundings.txt \
+  --min-support 20 --min-confidence 0.8
+```
+
+Pour une première comparaison contrôlée, entraîne les deux modèles RotatE avec
+les mêmes paramètres et la même graine : le modèle simple utilise les règles
+positives; le modèle inverse ajoute les exclusions. Gamma 40 sert ici de valeur
+initiale, pas de valeur optimale démontrée pour FB15K.
+
+```bash
+python -m ruge_python --model rotate \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt \
+  -rule datasets/fb15k/groundings.txt \
+  -m 1345 -n 14951 -k 150 -d 0.003 -c 0.01 -ne 10 \
+  -ge 0.5 -gr 0.5 -gamma 40 -# 1000 -skip 50 -eval 1000 \
+  --seed 123 --output output/fb15k/simple
+
+python -m ruge_python --model rotate \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt \
+  -rule datasets/fb15k/groundings.txt \
+  --negative-rule datasets/fb15k/inverse_exclusion_groundings.txt \
+  -m 1345 -n 14951 -k 150 -d 0.003 -c 0.01 -ne 10 \
+  -ge 0.5 -gr 0.5 -gamma 40 -# 1000 -skip 50 -eval 1000 \
+  --seed 123 --output output/fb15k/inverse
+```
+
+Enfin, évalue chaque meilleur checkpoint sur le même test filtré :
+
+```bash
+python -m ruge_python.evaluate --model rotate \
+  --checkpoint output/fb15k/simple/ruge_python_best.pt \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 150
+
+python -m ruge_python.evaluate --model rotate \
+  --checkpoint output/fb15k/inverse/ruge_python_best.pt \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 150
+```
+
+Le critère de sélection du checkpoint reste le MRR de validation. `-eval 1000`
+limite chaque validation d'entraînement à 1 000 triplets; pour la sélection
+finale, augmente cette valeur ou valide sur toute la partition. Garde les
+sorties séparées afin de ne pas écraser les modèles YAGO37.
+
 `--device auto` sélectionne CUDA si disponible, sinon le CPU. `--precision
 float64` est le défaut pour se rapprocher des calculs Java en double précision;
 `--precision float32` permet un entraînement GPU plus rapide.
