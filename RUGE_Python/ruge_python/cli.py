@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-train", required=True, help="Numeric training triples")
     parser.add_argument("-valid", required=True, help="Numeric validation triples")
     parser.add_argument("-test", required=True, help="Numeric test triples")
-    parser.add_argument("-rule", required=True, help="Grounded soft rules")
+    parser.add_argument("-rule", help="Grounded positive soft rules")
     parser.add_argument(
         "--negative-rule",
         type=Path,
@@ -27,7 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-k", type=int, help="Embedding dimension")
     parser.add_argument("-d", type=float, help="L2 regularization coefficient")
     parser.add_argument("-c", type=float, help="RUGE rule confidence weight")
-    parser.add_argument("-ne", type=int, help="Negative triples per positive")
+    parser.add_argument(
+        "-ne",
+        type=int,
+        help="Random negative triples per positive (0 disables random negatives)",
+    )
     parser.add_argument("-ge", type=float, help="Entity learning rate")
     parser.add_argument("-gr", type=float, help="Relation learning rate")
     parser.add_argument("-#", dest="iterations", type=int, help="Training epochs")
@@ -89,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     training = load_triples(args.train, args.n, args.m)
     validation = load_triples(args.valid, args.n, args.m)
     testing = load_triples(args.test, args.n, args.m)
-    rules = load_groundings(args.rule, args.n, args.m)
+    rules = load_groundings(args.rule, args.n, args.m) if args.rule else []
     if args.negative_rule is not None:
         rules.extend(load_groundings(args.negative_rule, args.n, args.m))
     known_triples = {

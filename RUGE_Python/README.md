@@ -119,6 +119,24 @@ python -m ruge_python --model rotate \
   --seed 123 --output output/fb15k/inverse
 ```
 
+Pour entraîner avec les positifs de `train.txt` et les seules exclusions, sans
+règles positives ni négatifs aléatoires, omets `-rule` et utilise `-ne 0` :
+
+```bash
+python -m ruge_python --model rotate \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt \
+  --negative-rule datasets/fb15k/inverse_exclusion_groundings.txt \
+  -m 1345 -n 14951 -k 150 -d 0.003 -c 0.01 -ne 0 \
+  -ge 0.5 -gr 0.5 -gamma 40 -# 1000 -skip 50 -eval 1000 \
+  --seed 123 --output output/fb15k/positive_with_exclusions
+```
+
+Avec `-ne 0`, le batch supervisé contient les triplets positifs de `train.txt`
+sans négatifs aléatoires. Les exclusions restent actives dans la perte de règles.
+Les triplets des exclusions doivent être fournis sous forme de groundings
+négatifs, pas ajoutés à `train.txt`.
+
 Enfin, évalue chaque meilleur checkpoint sur le même test filtré :
 
 ```bash

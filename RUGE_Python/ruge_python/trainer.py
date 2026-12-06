@@ -51,7 +51,7 @@ class RUGETrainer:
         seed: int = 123,
         output_dir: str | Path = ".",
     ) -> None:
-        if num_negatives < 2 or num_minibatches <= 0 or num_iterations < 0:
+        if num_negatives < 0 or num_minibatches <= 0 or num_iterations < 0:
             raise ValueError("Invalid negative, mini-batch, or iteration count")
         if output_iter_skip <= 0 or regularization < 0.0 or rule_weight < 0.0:
             raise ValueError("Invalid validation, regularization, or rule setting")

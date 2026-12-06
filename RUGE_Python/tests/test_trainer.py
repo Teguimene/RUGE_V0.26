@@ -34,6 +34,24 @@ class ScalarScoreModel(RUGEEmbeddingModel):
 
 
 class TrainerTests(unittest.TestCase):
+    def test_zero_random_negatives_keeps_only_positive_training_triples(self):
+        training = torch.tensor([[0, 0, 1]], dtype=torch.long)
+        trainer = RUGETrainer(
+            ScalarScoreModel(),
+            training,
+            training,
+            {(0, 0, 1)},
+            [],
+            num_negatives=0,
+            num_minibatches=1,
+            num_iterations=1,
+        )
+
+        triples, labels = trainer._make_supervised_batch(training)
+
+        self.assertTrue(torch.equal(triples, training))
+        self.assertTrue(torch.equal(labels, torch.ones(1, dtype=torch.float64)))
+
     def test_rule_polarity_moves_target_score_in_expected_direction(self):
         training = torch.tensor([[0, 0, 1]], dtype=torch.long)
         expected_gradients = {"positive": -0.04, "negative": 0.04}
@@ -52,7 +70,7 @@ class TrainerTests(unittest.TestCase):
                     training,
                     {(0, 0, 1)},
                     [rule],
-                    num_negatives=2,
+                    num_negatives=0,
                     num_minibatches=1,
                     num_iterations=1,
                     rule_weight=0.1,
