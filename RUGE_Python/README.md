@@ -115,6 +115,7 @@ python -m ruge_python --model rotate \
   -rule datasets/fb15k/groundings.txt \
   --negative-rule datasets/fb15k/inverse_exclusion_groundings.txt \
   -m 1345 -n 14951 -k 150 -d 0.003 -c 0.01 -ne 10 \
+  --exclusion-weight 1.0 \
   -ge 0.5 -gr 0.5 -gamma 40 -# 1000 -skip 50 -eval 1000 \
   --seed 123 --output output/fb15k/inverse
 ```
@@ -128,17 +129,19 @@ python -m ruge_python --model rotate \
   -test datasets/fb15k/test.txt \
   --negative-rule datasets/fb15k/inverse_exclusion_groundings.txt \
   -m 1345 -n 14951 -k 150 -d 0.003 -c 0.01 -ne 0 \
+  --exclusion-weight 1.0 \
   -ge 0.5 -gr 0.5 -gamma 40 -# 1000 -skip 50 -eval 1000 \
   --seed 123 --output output/fb15k/positive_with_exclusions
 ```
 
-Avec `-ne 0`, le batch supervisé contient les triplets positifs de `train.txt`
-sans négatifs aléatoires. Les cibles des groundings négatifs sont utilisées comme
-exemples négatifs explicites : chaque cible est utilisée une fois par époque et
-sa contribution est pondérée par la confiance de son exclusion. Aucune exclusion
-n'est répétée pour simuler un nombre fixe de négatifs par positif. Les exclusions
-doivent rester dans leur fichier de groundings séparé, pas être ajoutées à
-`train.txt`.
+Avec `-ne 0`, les positifs de `train.txt` sont optimisés dans la perte supervisée
+et les cibles des groundings négatifs dans une perte d'exclusion distincte,
+pondérée par leur confiance. Chaque grounding est utilisé une fois par époque;
+les exclusions ne sont ni répétées ni mélangées aux positifs. `--exclusion-weight`
+pondère cette perte indépendamment de `-c`, qui contrôle les règles positives.
+Compare plusieurs valeurs de ce poids sur la validation (par exemple 0.1, 0.3 et
+1.0), en gardant les autres paramètres identiques. Les exclusions doivent rester
+dans leur fichier de groundings, pas être ajoutées à `train.txt`.
 
 Enfin, évalue chaque meilleur checkpoint sur le même test filtré :
 

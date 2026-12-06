@@ -28,6 +28,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-d", type=float, help="L2 regularization coefficient")
     parser.add_argument("-c", type=float, help="RUGE rule confidence weight")
     parser.add_argument(
+        "--exclusion-weight",
+        type=float,
+        default=1.0,
+        help="Weight of the confidence-weighted exclusion loss",
+    )
+    parser.add_argument(
         "-ne",
         type=int,
         help="Random negative triples per positive (0 disables random negatives)",
@@ -138,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             args.d if args.d is not None else defaults["regularization"]
         ),
         rule_weight=args.c if args.c is not None else defaults["rule_weight"],
+        exclusion_weight=args.exclusion_weight,
         gamma_entity=(
             args.ge if args.ge is not None else defaults["gamma_entity"]
         ),
@@ -150,7 +157,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"Model={args.model}, device={device}, precision={args.precision}, "
-        f"training triples={len(training)}, rules={len(rules)}"
+        f"training triples={len(training)}, rules={len(rules)}, "
+        f"exclusion weight={args.exclusion_weight}"
     )
     metrics = trainer.fit()
     print(

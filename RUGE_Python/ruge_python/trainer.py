@@ -46,6 +46,7 @@ class RUGETrainer:
         validation_limit: int | None = 1000,
         regularization: float = 0.01,
         rule_weight: float = 0.01,
+        exclusion_weight: float = 1.0,
         gamma_entity: float = 0.5,
         gamma_relation: float = 0.5,
         seed: int = 123,
@@ -53,8 +54,13 @@ class RUGETrainer:
     ) -> None:
         if num_negatives < 0 or num_minibatches <= 0 or num_iterations < 0:
             raise ValueError("Invalid negative, mini-batch, or iteration count")
-        if output_iter_skip <= 0 or regularization < 0.0 or rule_weight < 0.0:
-            raise ValueError("Invalid validation, regularization, or rule setting")
+        if (
+            output_iter_skip <= 0
+            or regularization < 0.0
+            or rule_weight < 0.0
+            or exclusion_weight < 0.0
+        ):
+            raise ValueError("Invalid validation, regularization, or loss weight")
         if num_negatives % 2:
             raise ValueError("num_negatives must be even, as in the Java trainer")
         negative_rules = [rule for rule in rules if rule.polarity == "negative"]
@@ -83,6 +89,7 @@ class RUGETrainer:
         self.validation_limit = validation_limit
         self.regularization = regularization
         self.rule_weight = rule_weight
+        self.exclusion_weight = exclusion_weight
         self.gamma_entity = gamma_entity
         self.gamma_relation = gamma_relation
         self.output_dir = Path(output_dir)
@@ -189,43 +196,11 @@ class RUGETrainer:
         )
         return triples.to(self.model.device), labels.to(self.model.device)
 
-    def _add_exclusion_negatives(
-        self,
-        triples: torch.Tensor,
-        labels: torch.Tensor,
-        rule_indices: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        weights = torch.ones(len(triples), dtype=self.model.dtype)
-        if rule_indices.numel() == 0:
-            return triples, labels, weights.to(self.model.device)
-
-        selected = rule_indices.cpu()
-        selected = selected[self.rule_negative[selected]]
-        if selected.numel() == 0:
-            return triples, labels, weights.to(self.model.device)
-
-        exclusion_targets = self.rule_targets[selected]
-        exclusion_weights = self.rule_confidence[selected].to(self.model.dtype)
-        triples = torch.cat((triples.cpu(), exclusion_targets), dim=0)
-        labels = torch.cat(
-            (
-                labels.cpu(),
-                torch.zeros(len(selected), dtype=self.model.dtype),
-            )
-        )
-        weights = torch.cat((weights, exclusion_weights))
-        return (
-            triples.to(self.model.device),
-            labels.to(self.model.device),
-            weights.to(self.model.device),
-        )
-
     def _triple_loss(
         self,
         triples: torch.Tensor,
         labels: torch.Tensor,
         denominator: int,
-        weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
         scores = self.model.score(triples)
         logistic = _JavaLogisticLoss.apply(scores, labels)
@@ -233,9 +208,30 @@ class RUGETrainer:
         per_triple_loss = (
             logistic + (self.regularization / self.model.dimension) * regularization
         )
-        if weights is not None:
-            return (per_triple_loss * weights).sum() / weights.sum()
         return per_triple_loss.sum() / denominator
+
+    def _exclusion_loss(self, rule_indices: torch.Tensor) -> torch.Tensor | None:
+        if rule_indices.numel() == 0:
+            return None
+
+        selected = rule_indices.cpu()
+        selected = selected[self.rule_negative[selected]]
+        if selected.numel() == 0:
+            return None
+
+        confidence = self.rule_confidence[selected].to(
+            device=self.model.device, dtype=self.model.dtype
+        )
+        confidence_total = confidence.sum()
+        if confidence_total.item() == 0.0:
+            return None
+
+        targets = self.rule_targets[selected].to(self.model.device)
+        labels = torch.zeros(
+            len(selected), dtype=self.model.dtype, device=self.model.device
+        )
+        losses = _JavaLogisticLoss.apply(self.model.score(targets), labels)
+        return (losses * confidence).sum() / confidence_total
 
     def _rule_loss(self, rule_indices: torch.Tensor) -> torch.Tensor | None:
         if rule_indices.numel() == 0:
@@ -377,16 +373,14 @@ class RUGETrainer:
                         positives = self.training[train_indices]
                         triples, labels = self._make_supervised_batch(positives)
                         rule_indices = rule_order[batch_id::self.num_minibatches]
-                        triples, labels, weights = self._add_exclusion_negatives(
-                            triples, labels, rule_indices
-                        )
-                        loss = self._triple_loss(
-                            triples, labels, len(triples), weights
-                        )
+                        loss = self._triple_loss(triples, labels, len(triples))
 
                         rule_loss = self._rule_loss(rule_indices)
                         if rule_loss is not None:
                             loss = loss + rule_loss
+                        exclusion_loss = self._exclusion_loss(rule_indices)
+                        if exclusion_loss is not None:
+                            loss = loss + self.exclusion_weight * exclusion_loss
 
                         for parameter in self.parameters:
                             parameter.grad = None

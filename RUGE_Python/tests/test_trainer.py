@@ -33,26 +33,49 @@ class ScalarScoreModel(RUGEEmbeddingModel):
         return {}
 
 
+class HeadScoreModel(ScalarScoreModel):
+    def score(self, triples: torch.Tensor) -> torch.Tensor:
+        return self.logit * triples[:, 0].to(self.dtype)
+
+
 class TrainerTests(unittest.TestCase):
-    def test_zero_random_negatives_uses_each_confidence_weighted_exclusion(self):
+    def test_zero_random_negatives_keeps_positive_supervision_separate(self):
         training = torch.tensor([[0, 0, 1]], dtype=torch.long)
-        exclusion_target = (1, 0, 0)
+        trainer = RUGETrainer(
+            ScalarScoreModel(),
+            training,
+            training,
+            {(0, 0, 1)},
+            [],
+            num_negatives=0,
+            num_minibatches=1,
+            num_iterations=1,
+        )
+
+        triples, labels = trainer._make_supervised_batch(training)
+
+        self.assertTrue(torch.equal(triples, training))
+        self.assertTrue(torch.equal(labels, torch.ones(1, dtype=torch.float64)))
+
+    def test_exclusion_loss_applies_confidence_weighted_negative_gradient(self):
+        training = torch.tensor([[0, 0, 1]], dtype=torch.long)
         rules = [
             GroundRule(
-                triples=((0, 0, 1), exclusion_target),
+                triples=((0, 0, 1), (1, 0, 0)),
                 unseen=2,
-                confidence=1.0,
+                confidence=0.8,
                 polarity="negative",
             ),
             GroundRule(
                 triples=((0, 0, 1), (0, 0, 0)),
                 unseen=2,
-                confidence=0.25,
+                confidence=0.2,
                 polarity="negative",
             ),
         ]
+        model = HeadScoreModel()
         trainer = RUGETrainer(
-            ScalarScoreModel(),
+            model,
             training,
             training,
             {(0, 0, 1)},
@@ -62,16 +85,11 @@ class TrainerTests(unittest.TestCase):
             num_iterations=1,
         )
 
-        triples, labels = trainer._make_supervised_batch(training)
-        triples, labels, weights = trainer._add_exclusion_negatives(
-            triples, labels, torch.tensor([0, 1])
-        )
+        exclusion_loss = trainer._exclusion_loss(torch.tensor([0, 1]))
+        self.assertIsNotNone(exclusion_loss)
+        exclusion_loss.backward()
 
-        self.assertEqual(len(triples), 3)
-        self.assertTrue(torch.equal(labels, torch.tensor([1.0, 0.0, 0.0])))
-        self.assertTrue(torch.equal(weights, torch.tensor([1.0, 1.0, 0.25])))
-        self.assertEqual(tuple(triples[1].tolist()), exclusion_target)
-        self.assertEqual(tuple(triples[2].tolist()), (0, 0, 0))
+        self.assertAlmostEqual(model.logit.grad.item(), 0.4, places=6)
 
     def test_positive_rule_moves_target_score_in_expected_direction(self):
         training = torch.tensor([[0, 0, 1]], dtype=torch.long)
