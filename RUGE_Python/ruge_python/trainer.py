@@ -151,7 +151,6 @@ class RUGETrainer:
     def _make_supervised_batch(
         self, positives_cpu: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        positives = positives_cpu.to(self.model.device)
         negatives_per_side = self.num_negatives // 2
         negative_heads = self._sample_replacements(
             positives_cpu[:, 0], negatives_per_side
@@ -178,7 +177,7 @@ class RUGETrainer:
         )
         triples = torch.cat(
             (positives_cpu, head_negatives, tail_negatives), dim=0
-        ).to(self.model.device)
+        )
         labels = torch.cat(
             (
                 torch.ones(len(positives_cpu), dtype=self.model.dtype),
@@ -187,18 +186,56 @@ class RUGETrainer:
                     dtype=self.model.dtype,
                 ),
             )
-        ).to(self.model.device)
-        return triples, labels
+        )
+        return triples.to(self.model.device), labels.to(self.model.device)
+
+    def _add_exclusion_negatives(
+        self,
+        triples: torch.Tensor,
+        labels: torch.Tensor,
+        rule_indices: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        weights = torch.ones(len(triples), dtype=self.model.dtype)
+        if rule_indices.numel() == 0:
+            return triples, labels, weights.to(self.model.device)
+
+        selected = rule_indices.cpu()
+        selected = selected[self.rule_negative[selected]]
+        if selected.numel() == 0:
+            return triples, labels, weights.to(self.model.device)
+
+        exclusion_targets = self.rule_targets[selected]
+        exclusion_weights = self.rule_confidence[selected].to(self.model.dtype)
+        triples = torch.cat((triples.cpu(), exclusion_targets), dim=0)
+        labels = torch.cat(
+            (
+                labels.cpu(),
+                torch.zeros(len(selected), dtype=self.model.dtype),
+            )
+        )
+        weights = torch.cat((weights, exclusion_weights))
+        return (
+            triples.to(self.model.device),
+            labels.to(self.model.device),
+            weights.to(self.model.device),
+        )
 
     def _triple_loss(
-        self, triples: torch.Tensor, labels: torch.Tensor, denominator: int
+        self,
+        triples: torch.Tensor,
+        labels: torch.Tensor,
+        denominator: int,
+        weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
         scores = self.model.score(triples)
         logistic = _JavaLogisticLoss.apply(scores, labels)
         regularization = self.model.regularization(triples)
-        return (
+        per_triple_loss = (
             logistic + (self.regularization / self.model.dimension) * regularization
-        ).sum() / denominator
+        )
+        if weights is not None:
+            return (per_triple_loss * weights).sum() / weights.sum()
+        return per_triple_loss.sum() / denominator
 
     def _rule_loss(self, rule_indices: torch.Tensor) -> torch.Tensor | None:
         if rule_indices.numel() == 0:
@@ -206,10 +243,13 @@ class RUGETrainer:
 
         device = self.model.device
         selected = rule_indices.cpu()
+        selected = selected[~self.rule_negative[selected]]
+        if selected.numel() == 0:
+            return None
+
         triples = self.rule_triples[selected].to(device)
         targets = self.rule_targets[selected].to(device)
         unseen = self.rule_unseen[selected].to(device)
-        negative = self.rule_negative[selected].to(device)
         confidence = self.rule_confidence[selected].to(
             device=device, dtype=self.model.dtype
         )
@@ -223,25 +263,24 @@ class RUGETrainer:
                 dim=1,
             )
             posterior = torch.zeros_like(confidence)
-            positive = ~negative
-            mask = positive & (unseen == 1)
+            mask = unseen == 1
             posterior[mask] = (
                 self.rule_weight
                 * confidence[mask]
                 * (probabilities[mask, 1] - 1.0)
             )
-            mask = positive & (unseen == 2)
+            mask = unseen == 2
             posterior[mask] = (
                 self.rule_weight * confidence[mask] * probabilities[mask, 0]
             )
-            mask = positive & (unseen == 3)
+            mask = unseen == 3
             posterior[mask] = (
                 self.rule_weight
                 * confidence[mask]
                 * probabilities[mask, 0]
                 * probabilities[mask, 1]
             )
-            mask = positive & (unseen == 4)
+            mask = unseen == 4
             posterior[mask] = (
                 self.rule_weight
                 * confidence[mask]
@@ -249,16 +288,6 @@ class RUGETrainer:
                 * probabilities[mask, 1]
                 * probabilities[mask, 2]
             )
-            for unseen_position in (2, 3, 4):
-                mask = negative & (unseen == unseen_position)
-                if not mask.any():
-                    continue
-                body_probability = probabilities[mask, : unseen_position - 1].prod(
-                    dim=1
-                )
-                posterior[mask] = (
-                    -self.rule_weight * confidence[mask] * body_probability
-                )
 
             unique_targets, inverse = torch.unique(
                 targets, dim=0, return_inverse=True
@@ -347,10 +376,14 @@ class RUGETrainer:
 
                         positives = self.training[train_indices]
                         triples, labels = self._make_supervised_batch(positives)
-                        denominator = len(triples)
-                        loss = self._triple_loss(triples, labels, denominator)
-
                         rule_indices = rule_order[batch_id::self.num_minibatches]
+                        triples, labels, weights = self._add_exclusion_negatives(
+                            triples, labels, rule_indices
+                        )
+                        loss = self._triple_loss(
+                            triples, labels, len(triples), weights
+                        )
+
                         rule_loss = self._rule_loss(rule_indices)
                         if rule_loss is not None:
                             loss = loss + rule_loss

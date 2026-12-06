@@ -34,53 +34,69 @@ class ScalarScoreModel(RUGEEmbeddingModel):
 
 
 class TrainerTests(unittest.TestCase):
-    def test_zero_random_negatives_keeps_only_positive_training_triples(self):
+    def test_zero_random_negatives_uses_each_confidence_weighted_exclusion(self):
         training = torch.tensor([[0, 0, 1]], dtype=torch.long)
+        exclusion_target = (1, 0, 0)
+        rules = [
+            GroundRule(
+                triples=((0, 0, 1), exclusion_target),
+                unseen=2,
+                confidence=1.0,
+                polarity="negative",
+            ),
+            GroundRule(
+                triples=((0, 0, 1), (0, 0, 0)),
+                unseen=2,
+                confidence=0.25,
+                polarity="negative",
+            ),
+        ]
         trainer = RUGETrainer(
             ScalarScoreModel(),
             training,
             training,
             {(0, 0, 1)},
-            [],
+            rules,
             num_negatives=0,
             num_minibatches=1,
             num_iterations=1,
         )
 
         triples, labels = trainer._make_supervised_batch(training)
+        triples, labels, weights = trainer._add_exclusion_negatives(
+            triples, labels, torch.tensor([0, 1])
+        )
 
-        self.assertTrue(torch.equal(triples, training))
-        self.assertTrue(torch.equal(labels, torch.ones(1, dtype=torch.float64)))
+        self.assertEqual(len(triples), 3)
+        self.assertTrue(torch.equal(labels, torch.tensor([1.0, 0.0, 0.0])))
+        self.assertTrue(torch.equal(weights, torch.tensor([1.0, 1.0, 0.25])))
+        self.assertEqual(tuple(triples[1].tolist()), exclusion_target)
+        self.assertEqual(tuple(triples[2].tolist()), (0, 0, 0))
 
-    def test_rule_polarity_moves_target_score_in_expected_direction(self):
+    def test_positive_rule_moves_target_score_in_expected_direction(self):
         training = torch.tensor([[0, 0, 1]], dtype=torch.long)
-        expected_gradients = {"positive": -0.04, "negative": 0.04}
-        for polarity, expected_gradient in expected_gradients.items():
-            with self.subTest(polarity=polarity):
-                model = ScalarScoreModel()
-                rule = GroundRule(
-                    triples=((0, 0, 1), (1, 0, 0)),
-                    unseen=2,
-                    confidence=0.8,
-                    polarity=polarity,
-                )
-                trainer = RUGETrainer(
-                    model,
-                    training,
-                    training,
-                    {(0, 0, 1)},
-                    [rule],
-                    num_negatives=0,
-                    num_minibatches=1,
-                    num_iterations=1,
-                    rule_weight=0.1,
-                )
+        model = ScalarScoreModel()
+        rule = GroundRule(
+            triples=((0, 0, 1), (1, 0, 0)),
+            unseen=2,
+            confidence=0.8,
+            polarity="positive",
+        )
+        trainer = RUGETrainer(
+            model,
+            training,
+            training,
+            {(0, 0, 1)},
+            [rule],
+            num_negatives=0,
+            num_minibatches=1,
+            num_iterations=1,
+            rule_weight=0.1,
+        )
 
-                trainer._rule_loss(torch.tensor([0])).backward()
+        trainer._rule_loss(torch.tensor([0])).backward()
 
-                self.assertAlmostEqual(
-                    model.logit.grad.item(), expected_gradient, places=6
-                )
+        self.assertAlmostEqual(model.logit.grad.item(), -0.04, places=6)
 
     def test_rejects_negative_rule_target_already_known_positive(self):
         model = ScalarScoreModel()

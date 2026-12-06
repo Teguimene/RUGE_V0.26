@@ -133,9 +133,12 @@ python -m ruge_python --model rotate \
 ```
 
 Avec `-ne 0`, le batch supervisé contient les triplets positifs de `train.txt`
-sans négatifs aléatoires. Les exclusions restent actives dans la perte de règles.
-Les triplets des exclusions doivent être fournis sous forme de groundings
-négatifs, pas ajoutés à `train.txt`.
+sans négatifs aléatoires. Les cibles des groundings négatifs sont utilisées comme
+exemples négatifs explicites : chaque cible est utilisée une fois par époque et
+sa contribution est pondérée par la confiance de son exclusion. Aucune exclusion
+n'est répétée pour simuler un nombre fixe de négatifs par positif. Les exclusions
+doivent rester dans leur fichier de groundings séparé, pas être ajoutées à
+`train.txt`.
 
 Enfin, évalue chaque meilleur checkpoint sur le même test filtré :
 
