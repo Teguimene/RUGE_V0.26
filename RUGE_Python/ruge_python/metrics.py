@@ -11,6 +11,7 @@ from .models import RUGEEmbeddingModel
 class RankingMetrics:
     mrr: float
     hits_at_10: float
+    mean_rank: float
 
 
 def filtered_ranking_metrics(
@@ -34,6 +35,7 @@ def filtered_ranking_metrics(
 
     reciprocal_rank_sum = 0.0
     hits_at_10_sum = 0
+    rank_sum = 0.0
     rank_count = 0
     entities = torch.arange(model.num_entities, device=model.device)
 
@@ -68,7 +70,11 @@ def filtered_ranking_metrics(
                     tuple(blocked_heads), dtype=torch.long, device=model.device
                 )
                 head_scores[indices] = -torch.inf
-            head_rank = 1 + int((head_scores > target_score).sum().item())
+            head_rank = (
+                1.0
+                + int((head_scores > target_score).sum().item())
+                + int((head_scores == target_score).sum().item()) / 2.0
+            )
 
             tail_candidates = torch.stack(
                 (
@@ -85,14 +91,20 @@ def filtered_ranking_metrics(
                     tuple(blocked_tails), dtype=torch.long, device=model.device
                 )
                 tail_scores[indices] = -torch.inf
-            tail_rank = 1 + int((tail_scores > target_score).sum().item())
+            tail_rank = (
+                1.0
+                + int((tail_scores > target_score).sum().item())
+                + int((tail_scores == target_score).sum().item()) / 2.0
+            )
 
             for rank in (head_rank, tail_rank):
                 reciprocal_rank_sum += 1.0 / rank
                 hits_at_10_sum += int(rank <= 10)
+                rank_sum += rank
                 rank_count += 1
 
     return RankingMetrics(
         mrr=reciprocal_rank_sum / rank_count,
         hits_at_10=hits_at_10_sum / rank_count,
+        mean_rank=rank_sum / rank_count,
     )

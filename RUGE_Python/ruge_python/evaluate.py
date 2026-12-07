@@ -95,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Filtered test: MRR={metrics.mrr:.6f}, "
-        f"Hits@10={metrics.hits_at_10:.6f}"
+        f"Hits@10={metrics.hits_at_10:.6f}, "
+        f"mean rank={metrics.mean_rank:.3f}"
     )
     return 0
 
