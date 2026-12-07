@@ -12,15 +12,14 @@ from .models import ComplEx, RUGEEmbeddingModel, RotatE
 
 @dataclass(frozen=True)
 class JavaRankingMetrics:
-    mrr: float
-    hits_at_10: float
-    mean_rank: float
+    filtered_mrr: float
+    filtered_hits_at_10: float
+    raw_mrr: float
+    raw_hits_at_10: float
 
 
-def _filtered_rank(candidate_scores: torch.Tensor, target_score: torch.Tensor) -> float:
-    greater = int((candidate_scores > target_score).sum().item())
-    identical = int((candidate_scores == target_score).sum().item())
-    return (2 * (greater + 1) + identical) / 2.0
+def _rank(candidate_scores: torch.Tensor, target_score: torch.Tensor) -> int:
+    return 1 + int((candidate_scores > target_score).sum().item())
 
 
 def java_filtered_ranking_metrics(
@@ -40,9 +39,10 @@ def java_filtered_ranking_metrics(
         known_tails[(head, relation)].add(tail)
 
     entities = torch.arange(model.num_entities, device=model.device)
-    reciprocal_rank_sum = 0.0
-    hits_at_10_sum = 0
-    rank_sum = 0.0
+    filtered_reciprocal_rank_sum = 0.0
+    raw_reciprocal_rank_sum = 0.0
+    filtered_hits_at_10_sum = 0
+    raw_hits_at_10_sum = 0
     rank_count = 0
 
     model.eval()
@@ -79,7 +79,8 @@ def java_filtered_ranking_metrics(
                     tuple(blocked_heads), dtype=torch.long, device=model.device
                 )
                 head_mask[indices] = False
-            head_rank = _filtered_rank(head_scores[head_mask], target_score)
+            raw_head_rank = _rank(head_scores, target_score)
+            filtered_head_rank = _rank(head_scores[head_mask], target_score)
 
             tail_candidates = torch.stack(
                 (
@@ -99,18 +100,24 @@ def java_filtered_ranking_metrics(
                     tuple(blocked_tails), dtype=torch.long, device=model.device
                 )
                 tail_mask[indices] = False
-            tail_rank = _filtered_rank(tail_scores[tail_mask], target_score)
+            raw_tail_rank = _rank(tail_scores, target_score)
+            filtered_tail_rank = _rank(tail_scores[tail_mask], target_score)
 
-            for rank in (head_rank, tail_rank):
-                reciprocal_rank_sum += 1.0 / rank
-                hits_at_10_sum += int(rank <= 10.0)
-                rank_sum += rank
+            for raw_rank, filtered_rank in (
+                (raw_head_rank, filtered_head_rank),
+                (raw_tail_rank, filtered_tail_rank),
+            ):
+                raw_reciprocal_rank_sum += 1.0 / raw_rank
+                filtered_reciprocal_rank_sum += 1.0 / filtered_rank
+                raw_hits_at_10_sum += int(raw_rank <= 10)
+                filtered_hits_at_10_sum += int(filtered_rank <= 10)
                 rank_count += 1
 
     return JavaRankingMetrics(
-        mrr=reciprocal_rank_sum / rank_count,
-        hits_at_10=hits_at_10_sum / rank_count,
-        mean_rank=rank_sum / rank_count,
+        filtered_mrr=filtered_reciprocal_rank_sum / rank_count,
+        filtered_hits_at_10=filtered_hits_at_10_sum / rank_count,
+        raw_mrr=raw_reciprocal_rank_sum / rank_count,
+        raw_hits_at_10=raw_hits_at_10_sum / rank_count,
     )
 
 
@@ -182,9 +189,10 @@ def main(argv: list[str] | None = None) -> int:
         progress_description="Java-compatible test evaluation",
     )
     print(
-        f"Filtered test: MRR={metrics.mrr:.6f}, "
-        f"Hits@10={metrics.hits_at_10:.6f}, "
-        f"mean rank={metrics.mean_rank:.3f}"
+        f"Filtered MRR: {metrics.filtered_mrr}\n"
+        f"Filtered Hits@10: {metrics.filtered_hits_at_10}\n"
+        f"Raw MRR: {metrics.raw_mrr}\n"
+        f"Raw Hits@10: {metrics.raw_hits_at_10}"
     )
     return 0
 

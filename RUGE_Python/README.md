@@ -157,7 +157,7 @@ python -m ruge_python.evaluate --model rotate \
   -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 150
 ```
 
-For the Java `Eval_LinkPrediction` filtered ranking calculation and output:
+For the ranking procedure used by Java `RUGE_RotatE` (`EvalRotatE`):
 
 ```bash
 python -m ruge_python.evaluate_java_compatible --model complex \
@@ -165,6 +165,10 @@ python -m ruge_python.evaluate_java_compatible --model complex \
   -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
   -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 200
 ```
+
+The command reports filtered and raw MRR/Hits@10. As in `EvalRotatE`, known
+triples are loaded from train, validation, and test; rule files are not passed
+to the evaluator.
 
 Le critère de sélection du checkpoint reste le MRR de validation. `-eval 1000`
 limite chaque validation d'entraînement à 1 000 triplets; pour la sélection
