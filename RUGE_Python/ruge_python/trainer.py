@@ -342,11 +342,17 @@ class RUGETrainer:
         with log_path.open("w", encoding="utf-8") as log:
             log.write(
                 f"Initial validation: MRR={initial.mrr}\t"
+                f"Hits@1={initial.hits_at_1}\t"
+                f"Hits@3={initial.hits_at_3}\t"
+                f"Hits@5={initial.hits_at_5}\t"
                 f"Hits@10={initial.hits_at_10}\n"
             )
             log.flush()
             tqdm.write(
                 f"Initial validation: MRR={initial.mrr:.6f}, "
+                f"Hits@1={initial.hits_at_1:.6f}, "
+                f"Hits@3={initial.hits_at_3:.6f}, "
+                f"Hits@5={initial.hits_at_5:.6f}, "
                 f"Hits@10={initial.hits_at_10:.6f}"
             )
 
@@ -402,10 +408,16 @@ class RUGETrainer:
                         tqdm.write(
                             f"Epoch {epoch}/{self.num_iterations}: "
                             f"loss={epoch_loss:.6f}, MRR={metrics.mrr:.6f}, "
+                            f"Hits@1={metrics.hits_at_1:.6f}, "
+                            f"Hits@3={metrics.hits_at_3:.6f}, "
+                            f"Hits@5={metrics.hits_at_5:.6f}, "
                             f"Hits@10={metrics.hits_at_10:.6f}"
                         )
                         log.write(
                             f"Epoch {epoch}: loss={epoch_loss}\tMRR={metrics.mrr}\t"
+                            f"Hits@1={metrics.hits_at_1}\t"
+                            f"Hits@3={metrics.hits_at_3}\t"
+                            f"Hits@5={metrics.hits_at_5}\t"
                             f"Hits@10={metrics.hits_at_10}\n"
                         )
                         if metrics.mrr > best_mrr:
@@ -422,6 +434,9 @@ class RUGETrainer:
                             )
                         log.write(
                             f"Best epoch {best_epoch}: MRR={best_mrr}\t"
+                            f"Hits@1={best_metrics.hits_at_1}\t"
+                            f"Hits@3={best_metrics.hits_at_3}\t"
+                            f"Hits@5={best_metrics.hits_at_5}\t"
                             f"Hits@10={best_metrics.hits_at_10}\n"
                         )
                         log.flush()

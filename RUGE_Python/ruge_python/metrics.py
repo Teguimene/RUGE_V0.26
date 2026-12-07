@@ -10,6 +10,9 @@ from .models import RUGEEmbeddingModel
 @dataclass(frozen=True)
 class RankingMetrics:
     mrr: float
+    hits_at_1: float
+    hits_at_3: float
+    hits_at_5: float
     hits_at_10: float
     mean_rank: float
     ranked_queries: int
@@ -35,6 +38,9 @@ def filtered_ranking_metrics(
         known_tails[(head, relation)].add(tail)
 
     reciprocal_rank_sum = 0.0
+    hits_at_1_sum = 0
+    hits_at_3_sum = 0
+    hits_at_5_sum = 0
     hits_at_10_sum = 0
     rank_sum = 0
     rank_count = 0
@@ -92,12 +98,18 @@ def filtered_ranking_metrics(
 
             for rank in (head_rank, tail_rank):
                 reciprocal_rank_sum += 1.0 / rank
+                hits_at_1_sum += int(rank <= 1)
+                hits_at_3_sum += int(rank <= 3)
+                hits_at_5_sum += int(rank <= 5)
                 hits_at_10_sum += int(rank <= 10)
                 rank_sum += rank
                 rank_count += 1
 
     return RankingMetrics(
         mrr=reciprocal_rank_sum / rank_count,
+        hits_at_1=hits_at_1_sum / rank_count,
+        hits_at_3=hits_at_3_sum / rank_count,
+        hits_at_5=hits_at_5_sum / rank_count,
         hits_at_10=hits_at_10_sum / rank_count,
         mean_rank=rank_sum / rank_count,
         ranked_queries=rank_count,

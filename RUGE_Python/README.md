@@ -187,6 +187,10 @@ python -m ruge_python.evaluate --model rotate \
   -test datasets/yago37/test.txt -m 37 -n 123189 -k 150
 ```
 
+Les sorties d'entraînement et d'évaluation rapportent MRR, Hits@1/3/5/10 et
+mean rank. Le calcul du rang reste basé sur le nombre de candidats ayant un
+score strictement supérieur à celui du triple cible.
+
 Pour lire les fichiers texte compatibles avec Java, remplace `--checkpoint`
 par `--matrix-dir .` et précise `-gamma 12` pour RotatE.
 
