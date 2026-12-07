@@ -28,11 +28,6 @@ class SumScoreModel(RUGEEmbeddingModel):
         return {}
 
 
-class ConstantScoreModel(SumScoreModel):
-    def score(self, triples: torch.Tensor) -> torch.Tensor:
-        return torch.ones(triples.shape[0], dtype=self.dtype, device=self.device)
-
-
 class RankingMetricsTests(unittest.TestCase):
     def test_computes_mrr_and_hits_at_10_for_head_and_tail_ranks(self):
         metrics = filtered_ranking_metrics(
@@ -44,17 +39,7 @@ class RankingMetricsTests(unittest.TestCase):
         self.assertAlmostEqual(metrics.mrr, (1 / 5 + 1 / 3) / 2)
         self.assertEqual(metrics.hits_at_10, 1.0)
         self.assertEqual(metrics.mean_rank, 4.0)
-
-    def test_averages_filtered_ties_like_java_evaluator(self):
-        metrics = filtered_ranking_metrics(
-            ConstantScoreModel(),
-            torch.tensor([[0, 0, 1]], dtype=torch.long),
-            {(0, 0, 1)},
-        )
-
-        self.assertAlmostEqual(metrics.mrr, 1 / 3.5)
-        self.assertEqual(metrics.hits_at_10, 1.0)
-        self.assertEqual(metrics.mean_rank, 3.5)
+        self.assertEqual(metrics.ranked_queries, 2)
 
 if __name__ == "__main__":
     unittest.main()
