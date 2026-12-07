@@ -41,6 +41,31 @@ class RankingMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.hits_at_5, 1.0)
         self.assertEqual(metrics.hits_at_10, 1.0)
 
+    def test_role_candidates_restrict_ranking_and_filter_known_answers(self):
+        metrics = filtered_ranking_metrics(
+            SumScoreModel(),
+            torch.tensor([[1, 0, 3]], dtype=torch.long),
+            {(1, 0, 3), (4, 0, 3), (1, 0, 5)},
+            subject_candidate_ids={1, 4, 5},
+            object_candidate_ids={3, 4, 5},
+        )
+
+        self.assertEqual(metrics.ranked_queries, 2)
+        self.assertEqual(metrics.mean_rank, 2.0)
+        self.assertEqual(metrics.mrr, 0.5)
+
+    def test_role_filter_skips_directions_with_targets_outside_their_group(self):
+        metrics = filtered_ranking_metrics(
+            SumScoreModel(),
+            torch.tensor([[1, 0, 3]], dtype=torch.long),
+            {(1, 0, 3)},
+            subject_candidate_ids={2},
+            object_candidate_ids={3},
+        )
+
+        self.assertEqual(metrics.ranked_queries, 1)
+        self.assertEqual(metrics.mrr, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
