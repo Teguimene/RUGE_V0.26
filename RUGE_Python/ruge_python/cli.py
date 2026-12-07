@@ -163,8 +163,7 @@ def main(argv: list[str] | None = None) -> int:
     metrics = trainer.fit()
     print(
         f"Best validation: MRR={metrics.mrr:.6f}, "
-        f"Hits@10={metrics.hits_at_10:.6f}, "
-        f"mean rank={metrics.mean_rank:.3f}"
+        f"Hits@10={metrics.hits_at_10:.6f}"
     )
     return 0
 

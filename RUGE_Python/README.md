@@ -185,21 +185,7 @@ python -m ruge_python.evaluate --model rotate \
   -train datasets/yago37/train.txt \
   -valid datasets/yago37/valid.txt \
   -test datasets/yago37/test.txt -m 37 -n 123189 -k 150
-
-python -m ruge_python.evaluate --model rotate \
-  --checkpoint ruge_python_best.pt \
-  -train datasets/yago37/train.txt \
-  -valid datasets/yago37/valid.txt \
-  -test datasets/yago37/test.txt -m 37 -n 123189 -k 150 \
-  --role-filter
 ```
-
-`--role-filter` restreint les candidats sujets aux entités observées comme
-sujets dans le train et les candidats objets à celles observées comme objets.
-Les groupes sont globaux et peuvent se chevaucher. L'entraînement ne change pas.
-Les directions dont la cible n'appartient pas au groupe correspondant sont
-omises; la couverture affichée permet d'interpréter le MRR et les Hits obtenus.
-Compare cette évaluation à la même commande sans `--role-filter`.
 
 Pour lire les fichiers texte compatibles avec Java, remplace `--checkpoint`
 par `--matrix-dir .` et précise `-gamma 12` pour RotatE.
