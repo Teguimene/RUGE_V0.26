@@ -157,6 +157,15 @@ python -m ruge_python.evaluate --model rotate \
   -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 150
 ```
 
+For the Java `Eval_LinkPrediction` filtered ranking calculation and output:
+
+```bash
+python -m ruge_python.evaluate_java_compatible --model complex \
+  --checkpoint output/fb15k/complex/ruge_python_best_fb15k_d200.pt \
+  -train datasets/fb15k/train.txt -valid datasets/fb15k/valid.txt \
+  -test datasets/fb15k/test.txt -m 1345 -n 14951 -k 200
+```
+
 Le critère de sélection du checkpoint reste le MRR de validation. `-eval 1000`
 limite chaque validation d'entraînement à 1 000 triplets; pour la sélection
 finale, augmente cette valeur ou valide sur toute la partition. Garde les
