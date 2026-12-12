@@ -1,0 +1,11 @@
+?a  <isMarriedTo>  ?f  ?f  <isPoliticianOf>  ?b   => not ?b  <isPoliticianOf>  ?a	0.974701
+?a  <hasChild>  ?f  ?f  <isPoliticianOf>  ?b   => not ?b  <isPoliticianOf>  ?a	0.996588
+?a  <hasChild>  ?f  ?f  <isCitizenOf>  ?b   => not ?b  <isPoliticianOf>  ?a	0.980182
+?e  <isMarriedTo>  ?a  ?e  <isPoliticianOf>  ?b   => not ?b  <isPoliticianOf>  ?a	0.974533
+?e  <hasChild>  ?a  ?e  <isPoliticianOf>  ?b   => not ?b  <isPoliticianOf>  ?a	0.996615
+?a  <hasChild>  ?f  ?f  <isCitizenOf>  ?b   => not ?b  <isCitizenOf>  ?a	0.980182
+?e  <hasChild>  ?a  ?e  <isPoliticianOf>  ?b   => not ?b  <isCitizenOf>  ?a	0.996615
+?e  <hasChild>  ?a  ?e  <isCitizenOf>  ?b   => not ?b  <isCitizenOf>  ?a	0.981866
+?a  <playsFor>  ?b   => not ?b  <isAffiliatedTo>  ?a	0.999987
+?f  <hasGender>  ?b  ?a  <influences>  ?f   => not ?b  <hasGender>  ?a	0.998359
+?e  <hasGender>  ?b  ?e  <influences>  ?a   => not ?b  <hasGender>  ?a	0.998587

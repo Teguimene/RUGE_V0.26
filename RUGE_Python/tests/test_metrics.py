@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -43,6 +44,25 @@ class RankingMetricsTests(unittest.TestCase):
         self.assertEqual(metrics.hits_at_10, 1.0)
         self.assertEqual(metrics.mean_rank, 4.0)
         self.assertEqual(metrics.ranked_queries, 2)
+
+    def test_validation_progress_uses_a_separate_nonpersistent_line(self):
+        validation = torch.tensor([[1, 0, 3]], dtype=torch.long)
+        with patch(
+            "ruge_python.metrics.tqdm",
+            side_effect=lambda iterable, **kwargs: iterable,
+        ) as progress:
+            filtered_ranking_metrics(
+                SumScoreModel(),
+                validation,
+                {(1, 0, 3)},
+                progress_description="Validation",
+                progress_position=1,
+            )
+
+        self.assertEqual(progress.call_args.kwargs["position"], 1)
+        self.assertFalse(progress.call_args.kwargs["leave"])
+        self.assertTrue(progress.call_args.kwargs["dynamic_ncols"])
+
 
 if __name__ == "__main__":
     unittest.main()

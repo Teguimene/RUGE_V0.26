@@ -25,6 +25,7 @@ def filtered_ranking_metrics(
     maximum_triples: int | None = None,
     *,
     progress_description: str | None = None,
+    progress_position: int = 0,
 ) -> RankingMetrics:
     if maximum_triples is not None:
         validation = validation[:maximum_triples]
@@ -55,6 +56,9 @@ def filtered_ranking_metrics(
                 total=len(validation_triples),
                 desc=progress_description,
                 unit="triple",
+                position=progress_position,
+                leave=False,
+                dynamic_ncols=True,
             )
         for head, relation, tail in validation_triples:
             target = torch.tensor(

@@ -322,6 +322,7 @@ class RUGETrainer:
             self.known_triples,
             self.validation_limit,
             progress_description="Validation",
+            progress_position=1,
         )
 
     def fit(self) -> RankingMetrics:
@@ -360,6 +361,8 @@ class RUGETrainer:
                 total=total_batches,
                 desc="Training",
                 unit="batch",
+                position=0,
+                dynamic_ncols=True,
             ) as progress:
                 for epoch in range(1, self.num_iterations + 1):
                     train_order = torch.randperm(

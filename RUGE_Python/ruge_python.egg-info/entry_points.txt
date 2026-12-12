@@ -1,0 +1,2 @@
+[console_scripts]
+ruge-preprocess = ruge_python.preprocess:main
