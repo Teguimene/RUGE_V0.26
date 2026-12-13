@@ -100,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
         f"Hits@5={metrics.hits_at_5:.6f}, "
         f"Hits@10={metrics.hits_at_10:.6f}, "
         f"mean rank={metrics.mean_rank:.3f}"
+        f"MED={metrics.median_rank:.3f}"
     )
     return 0
 

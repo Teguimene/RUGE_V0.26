@@ -1,5 +1,6 @@
 from collections import defaultdict
 from dataclasses import dataclass
+from statistics import median
 
 import torch
 from tqdm.auto import tqdm
@@ -15,6 +16,7 @@ class RankingMetrics:
     hits_at_5: float
     hits_at_10: float
     mean_rank: float
+    median_rank: float
     ranked_queries: int
 
 
@@ -45,6 +47,7 @@ def filtered_ranking_metrics(
     hits_at_10_sum = 0
     rank_sum = 0
     rank_count = 0
+    all_ranks: list[int] = []
     entities = torch.arange(model.num_entities, device=model.device)
 
     model.eval()
@@ -108,6 +111,7 @@ def filtered_ranking_metrics(
                 hits_at_10_sum += int(rank <= 10)
                 rank_sum += rank
                 rank_count += 1
+                all_ranks.append(rank)
 
     return RankingMetrics(
         mrr=reciprocal_rank_sum / rank_count,
@@ -116,5 +120,6 @@ def filtered_ranking_metrics(
         hits_at_5=hits_at_5_sum / rank_count,
         hits_at_10=hits_at_10_sum / rank_count,
         mean_rank=rank_sum / rank_count,
+        median_rank=float(median(all_ranks)),
         ranked_queries=rank_count,
     )
