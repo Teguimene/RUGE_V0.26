@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 
 import torch
-from tqdm.auto import tqdm
+from tqdm import tqdm
 
 from .models import RUGEEmbeddingModel
 
@@ -61,7 +61,9 @@ def filtered_ranking_metrics(
                 unit="triple",
                 position=progress_position,
                 leave=False,
-                dynamic_ncols=True,
+                ncols=100,         
+                mininterval=1.0,    
+                bar_format="{desc}: {percentage:3.0f}%|{bar:20}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}]",
             )
         for head, relation, tail in validation_triples:
             target = torch.tensor(
