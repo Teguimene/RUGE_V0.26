@@ -16,6 +16,7 @@ class RankingMetrics:
     hits_at_5: float
     hits_at_10: float
     mean_rank: float
+    median_rank: float
     ranked_queries: int
 
 
